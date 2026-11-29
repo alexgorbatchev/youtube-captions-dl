@@ -46,7 +46,7 @@ pub fn command() -> Command {
 pub fn help_options() -> HelpOptions {
     HelpOptions {
         skill: Some(
-            cli_command_kit::SkillSource::new("alexgorbatchev/youtube-captions-dl", "main")
+            cli_command_kit::SkillSource::new("alexgorbatchev/youtube-captions-dl-rust", "main")
                 .expect("the fixed skill source names a GitHub repository"),
         ),
         ..Default::default()

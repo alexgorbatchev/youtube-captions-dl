@@ -341,7 +341,7 @@ async fn metadata_and_validation_are_offline_and_handle_output_failures() {
     .await;
     assert_eq!(human, agent);
     assert!(human.1.contains(
-        "npx skills add alexgorbatchev/youtube-captions-dl --skill youtube-captions-dl\n"
+        "npx skills add alexgorbatchev/youtube-captions-dl-rust --skill youtube-captions-dl\n"
     ));
 }
 
