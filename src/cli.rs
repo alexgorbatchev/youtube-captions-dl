@@ -55,13 +55,16 @@ pub fn help_options() -> HelpOptions {
 
 async fn perform(
     matches: &cli_command_kit::clap::ArgMatches,
+    root: &Command,
     output: &mut impl Write,
     diagnostics: &mut impl Write,
     mode: Mode,
     cancel: &CancellationToken,
     runtime: Option<&Runtime>,
 ) -> Result<()> {
-    if cli_command_kit::write_skill(&command(), matches, &help_options(), output)? {
+    if cli_command_kit::write_completion(root, matches, output)?
+        || cli_command_kit::write_skill(root, matches, &help_options(), output)?
+    {
         return Ok(());
     }
     if matches.get_flag("version") {
@@ -154,10 +157,10 @@ pub async fn entry(
     cancel: &CancellationToken,
     runtime: Option<&Runtime>,
 ) -> u8 {
-    let root = cli_command_kit::setup(command(), mode, &help_options())
+    let mut root = cli_command_kit::setup(command(), mode, &help_options())
         .expect("valid static command tree");
-    let result = match root.try_get_matches_from(args) {
-        Ok(matches) => perform(&matches, output, diagnostics, mode, cancel, runtime).await,
+    let result = match root.try_get_matches_from_mut(args) {
+        Ok(matches) => perform(&matches, &root, output, diagnostics, mode, cancel, runtime).await,
         Err(error) if !error.use_stderr() => output
             .write_all(error.to_string().as_bytes())
             .map_err(Into::into),

@@ -4,13 +4,19 @@ description: Retrieve a YouTube video's title and plain-text captions with youtu
 author: alexgorbatchev
 metadata:
   created_on: 2026-10-14 16:47
-  last_modified: 2026-11-22 14:18
+  last_modified: 2026-11-29 01:00
   status: current
 ---
 
 # youtube-captions-dl
 
 Use `AGENT=1 youtube-captions-dl caption get <VIDEO>` for one JSON object on stdout. `VIDEO` is a case-sensitive 11-character ASCII video ID (`A-Z`, `a-z`, `0-9`, `_`, `-`) or an HTTP/HTTPS YouTube URL: `/watch?v=`, `/shorts/`, `/live/`, `/embed/`, or `youtu.be/<ID>`. Hosts are `youtube.com`, `www.youtube.com`, `m.youtube.com`, `music.youtube.com`, and `youtu.be`; surrounding whitespace is trimmed.
+
+## Skill installation and shell completion
+
+- `youtube-captions-dl skill install <dir>` downloads the configured skill and its companion files using Git. It creates missing parent directories, rejects an existing `<dir>/youtube-captions-dl`, and prints `installed: <path>` on success.
+- `youtube-captions-dl completion <shell>` writes the script to stdout in either output mode. Shells are `bash`, `elvish`, `fish`, `powershell`, and `zsh`.
+- `youtube-captions-dl help skill install` and `youtube-captions-dl help completion` display the corresponding command help.
 
 ## Commands
 
