@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use std::{ffi::OsStr, time::Duration};
 use tokio_util::sync::CancellationToken;
 
+const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
+
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError {
     #[error("operation cancelled")]
@@ -39,7 +41,13 @@ impl Client {
     pub fn new() -> Result<Self> {
         Ok(Self {
             runner: ProcessRunner::default(),
+            // Request headers from yt-dlp override these defaults.
             http: reqwest::Client::builder()
+                .user_agent(USER_AGENT)
+                .default_headers(reqwest::header::HeaderMap::from_iter([(
+                    reqwest::header::ACCEPT_LANGUAGE,
+                    reqwest::header::HeaderValue::from_static("en-US,en;q=0.9"),
+                )]))
                 .timeout(Duration::from_secs(30))
                 .build()?,
             deadline: Duration::from_secs(30),

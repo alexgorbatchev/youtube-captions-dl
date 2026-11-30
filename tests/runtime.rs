@@ -18,6 +18,8 @@ use support::{CliGuard, Fixture, ProcessGroup};
 use tokio_util::sync::CancellationToken;
 use youtube_captions_dl::{Cache, Captions, FetchError};
 
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "\n");
+
 async fn run(
     args: &[&str],
     mode: Mode,
@@ -94,10 +96,7 @@ async fn native_process_and_http_feed_cache_and_dual_mode_output() {
             assert_eq!(value["generated"], false);
             assert_eq!(output.lines().count(), 1);
         } else {
-            let lines: Vec<_> = output.lines().collect();
-            assert_eq!(lines[0], "Caption talk");
-            assert!(!lines[1].is_empty() && lines[1].chars().all(|c| c == '-'));
-            assert_eq!(&lines[2..], &["Hello world.", "[Music]"]);
+            assert_eq!(output, "Caption talk\n---\nHello world.\n[Music]\n");
         }
         fs::remove_file(fixture.dir.path().join("yt-dlp")).unwrap();
         assert_eq!(
@@ -109,12 +108,18 @@ async fn native_process_and_http_feed_cache_and_dual_mode_output() {
 
 #[tokio::test]
 async fn subtitle_requests_preserve_native_extractor_header_policy() {
-    for override_track in [false, true] {
+    for (metadata_headers, track_headers, expected) in [
+        (false, false, None),
+        (true, false, Some("metadata-agent")),
+        (true, true, Some("track-agent")),
+    ] {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let url = format!("http://{}/captions", server.server_addr());
         let mut value = metadata(&url);
-        value["http_headers"] = serde_json::json!({"User-Agent":"metadata-agent"});
-        if override_track {
+        if metadata_headers {
+            value["http_headers"] = serde_json::json!({"User-Agent":"metadata-agent"});
+        }
+        if track_headers {
             value["subtitles"]["en"][0]["http_headers"] =
                 serde_json::json!({"User-Agent":"track-agent"});
         }
@@ -124,34 +129,110 @@ async fn subtitle_requests_preserve_native_extractor_header_policy() {
                 .recv_timeout(Duration::from_secs(5))
                 .unwrap()
                 .unwrap();
-            let agent = request
-                .headers()
-                .iter()
-                .find(|header| header.field.equiv("User-Agent"))
-                .map(|header| header.value.as_str().to_owned());
+            let [agent, language] = ["User-Agent", "Accept-Language"].map(|name| {
+                request
+                    .headers()
+                    .iter()
+                    .find(|header| header.field.as_str().as_str().eq_ignore_ascii_case(name))
+                    .map(|header| header.value.as_str().to_owned())
+                    .unwrap_or_default()
+            });
             request
                 .respond(tiny_http::Response::from_string(
                     "<transcript><text>Caption</text></transcript>",
                 ))
                 .unwrap();
-            agent
+            (agent, language)
         });
         fixture
             .fetch("tG1CSRaJhKQ", &CancellationToken::new())
             .await
             .unwrap();
-        assert_eq!(
-            thread.join().unwrap().as_deref(),
-            Some(if override_track {
-                "track-agent"
-            } else {
-                "metadata-agent"
-            })
-        );
+        let (agent, language) = thread.join().unwrap();
+        match expected {
+            Some(expected) => assert_eq!(agent, expected),
+            None => assert!(agent.starts_with("Mozilla/5.0"), "{agent}"),
+        }
+        assert_eq!(language, "en-US,en;q=0.9");
     }
     let mut value = metadata("http://127.0.0.1:1/captions");
     value["http_headers"] = serde_json::json!({"Bad Header":"bad"});
     assert!(youtube_captions_dl::select_track(&value).is_err());
+}
+
+#[tokio::test]
+async fn root_argument_prints_the_same_text_in_every_mode() {
+    for mode in [Mode::Human, Mode::Agent] {
+        let (url, thread) = server(
+            200,
+            "<transcript><text>Hello</text><text>[Music]</text></transcript>",
+        );
+        let fixture = Fixture::metadata(metadata(&url));
+        let token = CancellationToken::new();
+        for pass in 0..2 {
+            assert_eq!(
+                run(
+                    &["youtube-captions-dl", "https://youtu.be/tG1CSRaJhKQ"],
+                    mode,
+                    &token,
+                    Some(&fixture)
+                )
+                .await,
+                (
+                    0,
+                    "Caption talk\n---\nHello\n[Music]\n".into(),
+                    String::new()
+                ),
+                "pass {pass}"
+            );
+            if pass == 0 {
+                fs::remove_file(fixture.dir.path().join("yt-dlp")).unwrap();
+            }
+        }
+        thread.join().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn transcripts_cached_by_go_releases_are_read_offline_as_text() {
+    let fixture = Fixture::new("exit 9");
+    let token = CancellationToken::new();
+    let directory = &fixture.runtime.cache.directory;
+    fs::create_dir_all(directory).unwrap();
+    let cached = directory.join("-bcdefghijk.v8.txt");
+    fs::write(&cached, "Old title\n---\nOld text").unwrap();
+    for (args, mode) in [
+        (
+            vec!["youtube-captions-dl", "--", "-bcdefghijk"],
+            Mode::Human,
+        ),
+        (
+            vec!["youtube-captions-dl", "--", "-bcdefghijk"],
+            Mode::Agent,
+        ),
+        (
+            vec!["youtube-captions-dl", "caption", "get", "--", "-bcdefghijk"],
+            Mode::Human,
+        ),
+    ] {
+        assert_eq!(
+            run(&args, mode, &token, Some(&fixture)).await,
+            (0, "Old title\n---\nOld text\n".into(), String::new())
+        );
+    }
+    let json = ["youtube-captions-dl", "caption", "get", "--", "-bcdefghijk"];
+    assert_eq!(run(&json, Mode::Agent, &token, Some(&fixture)).await.0, 1);
+    fs::write(&cached, "").unwrap();
+    let text = ["youtube-captions-dl", "--", "-bcdefghijk"];
+    assert_eq!(run(&text, Mode::Human, &token, Some(&fixture)).await.0, 1);
+    fs::remove_file(&cached).unwrap();
+    fs::create_dir(&cached).unwrap();
+    let (status, _, errors) = run(&text, Mode::Human, &token, Some(&fixture)).await;
+    assert_eq!(status, 1);
+    assert!(
+        errors.starts_with("[WARN] reading cache failed"),
+        "{errors}"
+    );
 }
 
 #[tokio::test]
@@ -261,7 +342,7 @@ async fn metadata_and_validation_are_offline_and_handle_output_failures() {
         let token = CancellationToken::new();
         assert_eq!(
             run(&["youtube-captions-dl", "--version"], mode, &token, None).await,
-            (0, "0.1.0\n".into(), String::new())
+            (0, VERSION.into(), String::new())
         );
         for args in [
             vec!["youtube-captions-dl", "--help"],
@@ -280,16 +361,40 @@ async fn metadata_and_validation_are_offline_and_handle_output_failures() {
             }
         }
         for args in [
-            vec!["youtube-captions-dl", "caption", "get", "invalid"],
             vec!["youtube-captions-dl", "skill", "extra"],
-            vec!["youtube-captions-dl", "--version", "caption"],
+            vec!["youtube-captions-dl", "tG1CSRaJhKQ", "extra"],
             vec!["youtube-captions-dl", "--bad"],
+        ] {
+            let (status, output, errors) = run(&args, mode, &token, None).await;
+            assert_eq!(status, 2);
+            assert!(output.is_empty());
+            assert!(errors.contains("error:"));
+        }
+        let (status, output, errors) = run(&["youtube-captions-dl"], mode, &token, None).await;
+        assert_eq!(status, 2);
+        assert!(output.is_empty());
+        assert!(errors.contains("VIDEO"));
+        for args in [
+            vec!["youtube-captions-dl", "caption", "get", "invalid"],
+            vec!["youtube-captions-dl", "invalid"],
+            vec!["youtube-captions-dl", ""],
         ] {
             let (status, output, errors) = run(&args, mode, &token, None).await;
             assert_eq!(status, 1);
             assert!(output.is_empty());
-            assert!(errors.contains("error:"));
+            assert_eq!(errors.lines().count(), 1);
+            assert!(errors.contains("parsing video URL"), "{errors}");
         }
+        assert_eq!(
+            run(
+                &["youtube-captions-dl", "--version", "tG1CSRaJhKQ"],
+                mode,
+                &token,
+                None
+            )
+            .await,
+            (0, VERSION.into(), String::new())
+        );
         let fixture = Fixture::new("exit 1");
         fixture
             .runtime
@@ -341,7 +446,7 @@ async fn metadata_and_validation_are_offline_and_handle_output_failures() {
     .await;
     assert_eq!(human, agent);
     assert!(human.1.contains(
-        "npx skills add alexgorbatchev/youtube-captions-dl-rust --skill youtube-captions-dl\n"
+        "npx skills add alexgorbatchev/youtube-captions-dl --skill youtube-captions-dl\n"
     ));
 }
 
@@ -387,7 +492,7 @@ fn native_binary_respects_environment_and_reads_cache_offline() {
         .output()
         .unwrap();
     assert!(version.status.success());
-    assert_eq!(version.stdout, b"0.1.0\n");
+    assert_eq!(version.stdout, VERSION.as_bytes());
     let invalid = std::process::Command::new(env!("CARGO_BIN_EXE_youtube-captions-dl"))
         .args(["caption", "get", "tG1CSRaJhKQ"])
         .env("XDG_CACHE_HOME", "relative")

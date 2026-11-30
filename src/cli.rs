@@ -1,5 +1,5 @@
 use crate::{Cache, Client, FetchError, format_cues, parse_video_id};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use cli_command_kit::{
     HelpOptions, Mode,
     clap::{Arg, ArgAction, Command},
@@ -21,9 +21,13 @@ pub fn command() -> Command {
                 .long("version")
                 .short('v')
                 .action(ArgAction::SetTrue)
-                .exclusive(true)
                 .help("Print the raw version"),
         )
+        .arg(
+            Arg::new("VIDEO")
+                .help("YouTube URL or 11-character video ID; prints plain text in every mode"),
+        )
+        .args_conflicts_with_subcommands(true)
         .subcommand(
             Command::new("caption")
                 .about("Read video captions")
@@ -34,10 +38,7 @@ pub fn command() -> Command {
                         .arg(
                             Arg::new("VIDEO")
                                 .required(true)
-                                .help("YouTube URL or 11-character video ID")
-                                .value_parser(|value: &str| {
-                                    parse_video_id(value).map_err(|error| error.to_string())
-                                }),
+                                .help("YouTube URL or 11-character video ID"),
                         ),
                 ),
         )
@@ -46,11 +47,30 @@ pub fn command() -> Command {
 pub fn help_options() -> HelpOptions {
     HelpOptions {
         skill: Some(
-            cli_command_kit::SkillSource::new("alexgorbatchev/youtube-captions-dl-rust", "main")
+            cli_command_kit::SkillSource::new("alexgorbatchev/youtube-captions-dl", "main")
                 .expect("the fixed skill source names a GitHub repository"),
         ),
         ..Default::default()
     }
+}
+
+fn warn(
+    diagnostics: &mut impl Write,
+    mode: Mode,
+    action: &str,
+    error: &anyhow::Error,
+) -> Result<()> {
+    writeln!(
+        diagnostics,
+        "{} {action} cache failed: {}",
+        if mode == Mode::Agent {
+            "WARN:"
+        } else {
+            "[WARN]"
+        },
+        cli_command_kit::display_message(&format!("{error:#}"))
+    )?;
+    Ok(())
 }
 
 async fn perform(
@@ -71,12 +91,17 @@ async fn perform(
         writeln!(output, "{}", env!("CARGO_PKG_VERSION"))?;
         return Ok(());
     }
-    let arguments = matches
-        .subcommand_matches("caption")
-        .unwrap()
-        .subcommand_matches("get")
-        .unwrap();
-    let video_id = arguments.get_one::<String>("VIDEO").unwrap();
+    // The root form always prints text; `caption get` is machine readable for agents.
+    let (arguments, json) = match matches.subcommand_matches("caption") {
+        Some(caption) => (
+            caption.subcommand_matches("get").unwrap(),
+            mode == Mode::Agent,
+        ),
+        None => (matches, false),
+    };
+    let video_id = parse_video_id(arguments.get_one::<String>("VIDEO").unwrap())
+        .context("parsing video URL")?;
+    let video_id = video_id.as_str();
     let owned;
     let runtime = match runtime {
         Some(runtime) => runtime,
@@ -94,19 +119,23 @@ async fn perform(
     let cached = match runtime.cache.load(video_id) {
         Ok(cached) => cached,
         Err(error) => {
-            writeln!(
-                diagnostics,
-                "{} reading cache failed: {}",
-                if mode == Mode::Agent {
-                    "WARN:"
-                } else {
-                    "[WARN]"
-                },
-                cli_command_kit::display_message(&format!("{error:#}"))
-            )?;
+            warn(diagnostics, mode, "reading", &error)?;
             None
         }
     };
+    if cached.is_none() && !json {
+        match runtime.cache.load_go_text(video_id) {
+            Ok(Some(text)) => {
+                write!(output, "{text}")?;
+                if !text.ends_with('\n') {
+                    writeln!(output)?;
+                }
+                return Ok(());
+            }
+            Ok(None) => {}
+            Err(error) => warn(diagnostics, mode, "reading", &error)?,
+        }
+    }
     let captions = if let Some(cached) = cached {
         cached
     } else {
@@ -115,20 +144,11 @@ async fn perform(
             return Err(FetchError::Cancelled.into());
         }
         if let Err(error) = runtime.cache.save(&captions) {
-            writeln!(
-                diagnostics,
-                "{} writing cache failed: {}",
-                if mode == Mode::Agent {
-                    "WARN:"
-                } else {
-                    "[WARN]"
-                },
-                cli_command_kit::display_message(&format!("{error:#}"))
-            )?;
+            warn(diagnostics, mode, "writing", &error)?;
         }
         captions
     };
-    if mode == Mode::Agent {
+    if json {
         serde_json::to_writer(
             &mut *output,
             &serde_json::json!({"video_id":captions.video_id,"title":captions.title,"language":captions.language,"generated":captions.generated,"text":format_cues(&captions.cues,None)}),
@@ -137,12 +157,8 @@ async fn perform(
     } else {
         writeln!(
             output,
-            "{}\n{}\n{}",
+            "{}\n---\n{}",
             captions.title,
-            "-".repeat(match cli_command_kit::terminal_width() {
-                0 => 80,
-                width => width,
-            }),
             format_cues(&captions.cues, Some(80))
         )?;
     }
@@ -170,7 +186,7 @@ pub async fn entry(
                 "{}",
                 cli_command_kit::display_message(&error.to_string())
             );
-            return 1;
+            return 2;
         }
     };
     match result {

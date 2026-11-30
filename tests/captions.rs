@@ -10,6 +10,10 @@ fn video_identifiers_accept_supported_urls_and_reject_lookalikes() {
         "https://m.youtube.com/live/tG1CSRaJhKQ",
         "https://youtube.com/shorts/tG1CSRaJhKQ",
         "https://youtube.com/embed/tG1CSRaJhKQ",
+        "https://www.youtu.be/tG1CSRaJhKQ",
+        "https://www.m.youtube.com/live/tG1CSRaJhKQ",
+        "https://youtube.com//shorts/tG1CSRaJhKQ/",
+        "//youtu.be/tG1CSRaJhKQ",
     ] {
         assert_eq!(parse_video_id(input).unwrap(), "tG1CSRaJhKQ");
     }
@@ -47,6 +51,80 @@ fn metadata_selection_preserves_manual_priority_and_provider_order() {
     ] {
         assert!(select_track(&metadata).is_err());
     }
+}
+
+#[test]
+fn automatic_selection_prefers_the_spoken_language_over_translations() {
+    let select = |languages: serde_json::Value| {
+        select_track(&serde_json::json!({ "automatic_captions": languages })).unwrap()
+    };
+    let track = |url: &str| serde_json::json!([{"ext":"srv1","url":url}]);
+    let selected = select(serde_json::json!({
+        "ab": track("https://auto.test/sub?lang=en&tlang=ab"),
+        "en": track("https://auto.test/sub?lang=en"),
+        "en-orig": track("https://auto.test/sub?lang=en&orig=1"),
+    }));
+    assert_eq!(selected.language, "en");
+    assert_eq!(
+        selected.url.as_str(),
+        "https://auto.test/sub?lang=en&orig=1"
+    );
+    let selected = select(serde_json::json!({
+        "ab": track("https://auto.test/sub?lang=en&tlang=ab"),
+        "en": track("https://auto.test/sub?lang=en"),
+        "fr": track("https://auto.test/sub?lang=fr"),
+    }));
+    assert_eq!(selected.language, "en");
+    let selected = select(serde_json::json!({
+        "ab": track("https://auto.test/sub?lang=en&tlang=ab"),
+    }));
+    assert_eq!(selected.language, "ab");
+}
+
+#[test]
+fn cue_text_keeps_stray_angle_brackets_and_direct_character_data() {
+    let cues = parse_transcript(concat!(
+        "<?xml version=\"1.0\"?><!DOCTYPE transcript><transcript>between",
+        "<text>if x &amp;lt;y then</text>",
+        "<text>&lt;b&gt;I&lt;/b&gt; &amp;amp;lt;3 you &amp;amp;lt;tag&amp;amp;gt;</text>",
+        "<text>AT&amp;amp &amp;copy &#233;</text>",
+        "<text>Hi <b>nested</b> there<!-- note --></text>",
+        "<other><text>ignored</text></other>",
+        "<text><![CDATA[raw <i>data</i>]]></text><text/>",
+        "</transcript><!-- end -->\n"
+    ))
+    .unwrap();
+    assert_eq!(
+        cues,
+        [
+            "if x <y then",
+            "I <3 you <tag>",
+            "AT& © é",
+            "Hi there",
+            "raw data"
+        ]
+    );
+    for body in [
+        "",
+        "<transcript><text>open</text>",
+        "<transcript><text>&unknown;</text></transcript>",
+        "<transcript><text>a</text></transcript>tail",
+    ] {
+        assert!(parse_transcript(body).is_err(), "{body}");
+    }
+}
+
+#[test]
+fn wrapping_fills_each_line_and_breaks_only_at_spaces() {
+    let text = "aaaa bb cc ddddd well-known/http://a.test/b-c e\u{2014}f";
+    assert_eq!(
+        format_cues(&[text.into()], Some(10)),
+        "aaaa bb cc\nddddd\nwell-known/http://a.test/b-c\ne\u{2014}f"
+    );
+    assert_eq!(
+        format_cues(&["aaa bb cc ddddd".into()], Some(6)),
+        "aaa bb\ncc\nddddd"
+    );
 }
 
 #[test]

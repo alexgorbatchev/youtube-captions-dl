@@ -53,6 +53,16 @@ impl Cache {
         Ok(Some(captions))
     }
 
+    /// Reads a transcript cached by a Go release, which stored finished text.
+    pub fn load_go_text(&self, video_id: &str) -> Result<Option<String>> {
+        let id = parse_video_id(video_id)?;
+        match fs::read_to_string(self.directory.join(format!("{id}.v8.txt"))) {
+            Ok(text) => Ok(Some(text).filter(|text| !text.trim().is_empty())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     pub fn save(&self, captions: &Captions) -> Result<()> {
         let destination = self.path(&captions.video_id)?;
         fs::create_dir_all(&self.directory)?;
