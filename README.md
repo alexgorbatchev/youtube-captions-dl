@@ -11,16 +11,16 @@
 
 - Run `youtube-captions-dl <VIDEO>` with a YouTube URL or video ID to print plain text. `youtube-captions-dl caption get <VIDEO>` prints the same text, or JSON when `AGENT=1`.
 - A cached copy is returned immediately when available.
-- Otherwise, the tool discovers captions, downloads the selected transcript, caches it, and prints the result.
+- Otherwise, the tool asks YouTube which captions exist, downloads the selected transcript, caches it, and prints the result.
 
 # How it Really Works
 
-- Uncached retrieval invokes yt-dlp from `PATH` for metadata and makes an HTTP request for the first usable XML caption track. User yt-dlp configuration, plugins, media downloads, and its own filesystem cache are disabled.
-- Manual captions take precedence over automatic captions. Track order comes from the extractor, except that automatic captions in the spoken language precede machine translations. There is no language-selection option.
-- A 30-second deadline covers extraction and download together. Expiry initiates shutdown; completion can exceed the additional 5-second grace period while the operating system finishes terminating and reaping the process group. YouTube access restrictions or challenge requirements can prevent a fetch.
+- Uncached retrieval reads the watch page, YouTube's private player endpoint, and the selected XML caption track over HTTPS. No other program is needed. YouTube's official captions API only serves videos its caller can edit, so these endpoints are undocumented and can change.
+- Manual captions take precedence over automatic captions, in the order YouTube lists them. There is no language-selection option.
+- A 30-second deadline covers all requests together. YouTube access restrictions can prevent a fetch.
 - Cached cues live indefinitely in `$XDG_CACHE_HOME/youtube-captions-dl/<ID>.v9.json`, falling back to `~/.cache/youtube-captions-dl/`. Remove a video's file to refresh it. Text transcripts cached by Go releases (`<ID>.v8.txt`) are still printed when no newer entry exists; JSON output ignores them. Cache files are atomically replaced and private on Unix.
 - Cache warnings go to stderr and retrieval continues when possible. Text output contains the title, a `---` line, and captions wrapped to 80 display columns, without splitting words. JSON output contains `video_id`, `title`, `language`, `generated`, and unwrapped `text` as one JSON object.
-- Ctrl-C (SIGINT) and SIGTERM cancel the run. A running yt-dlp and its process group receive SIGTERM, and SIGKILL only if they are still running 5 seconds later; the command exits after they stop. A deadline expiry stops yt-dlp the same way.
+- Ctrl-C (SIGINT) and SIGTERM cancel the run.
 - Exit 0 means success or help/version output, exit 1 means failure, exit 2 means incorrect command-line usage, and exit 130 means cancellation. An output failure can occur after a successful cache write.
 
 # Installation
@@ -29,7 +29,6 @@ Download the archive for your platform from [GitHub Releases](https://github.com
 
 # Setup
 
-- Install [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation) on `PATH` for uncached retrieval. Follow its [YouTube JavaScript runtime guidance](https://github.com/yt-dlp/yt-dlp/wiki/EJS) when the extractor requires challenge support. Cache hits need no external binary or network.
 - Set `XDG_CACHE_HOME` to an absolute directory when choosing a cache parent; empty/unset uses the resolved home directory's `.cache`.
 
 # Quick Start
@@ -60,7 +59,7 @@ Both `youtube-captions-dl <VIDEO>` and `caption get <VIDEO>` accept one URL or 1
 
 # Go Implementation
 
-Versions up to 1.1.0 were written in Go and did not use yt-dlp. The last Go revision is on the `go-legacy` branch.
+Versions up to 1.1.0 were written in Go. The last Go revision is on the `go-legacy` branch.
 
 # License
 

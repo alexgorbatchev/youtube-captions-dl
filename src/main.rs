@@ -2,9 +2,6 @@ use std::io::{self, Write};
 use tokio_util::sync::CancellationToken;
 
 /// Interrupt and termination requests, registered before any work starts.
-///
-/// `cli-deps` runs children in their own session, so terminal signals reach only
-/// this process; cancelling the token lets the runner stop them gracefully.
 struct Signals {
     #[cfg(unix)]
     interrupt: tokio::signal::unix::Signal,

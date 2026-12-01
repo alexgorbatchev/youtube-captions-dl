@@ -25,7 +25,7 @@ Use `AGENT=1 youtube-captions-dl caption get <VIDEO>` for one JSON object on std
 | `youtube-captions-dl` | Without arguments, print root help to stderr and exit 2. |
 | `youtube-captions-dl [VIDEO]` | Retrieve or read cached captions for `[VIDEO]` and print the title, a `---` line, and wrapped text, with identical bytes in human and agent mode. |
 | `youtube-captions-dl caption` | Group for reading captions; requires a subcommand. |
-| `youtube-captions-dl caption get <VIDEO>` | Retrieve the title and captions, or read a validated cached copy. Print JSON in agent mode and the same text as `youtube-captions-dl [VIDEO]` in human mode. Required string `VIDEO` is validated before cache, subprocess, or HTTP access. |
+| `youtube-captions-dl caption get <VIDEO>` | Retrieve the title and captions, or read a validated cached copy. Print JSON in agent mode and the same text as `youtube-captions-dl [VIDEO]` in human mode. Required string `VIDEO` is validated before cache or HTTP access. |
 | `youtube-captions-dl skill` | Print the Skills CLI install command and GitHub skill URL verbatim in either mode, offline. |
 | `youtube-captions-dl help [COMMAND]...` | Print help for the root or a nested command. |
 | `youtube-captions-dl caption help [COMMAND]...` | Print caption-group help or nested command help. |
@@ -43,11 +43,11 @@ The generated `help` command also accepts the generated nested `help` path.
 
 ## Retrieval and caching
 
-The first usable manual caption track is selected in the extractor's language/format order; automatic captions are the fallback, with the spoken language before machine translations of it. Supported tracks have `ext: srv1` and HTTP/HTTPS URLs. Track request headers take precedence over video request headers, then over default `User-Agent` and `Accept-Language: en-US,en;q=0.9` headers. A missing title, mismatched video ID, unavailable XML track, malformed XML, or empty transcript produces an error.
+The first usable manual caption track is selected in YouTube's order; without one, the first automatic track is used. Usable tracks have HTTP/HTTPS URLs. A missing title, API key, or caption list, an HTTP status other than 200, malformed XML, or an empty transcript produces an error naming the failed step.
 
-An uncached run executes `yt-dlp` from `PATH` to extract metadata for `https://www.youtube.com/watch?v=<ID>`. It disables user configuration, plugins, yt-dlp's cache, and playlist processing; simulation prevents media downloads. A 30-second deadline covers extraction and caption download together. SIGINT (Ctrl-C) and SIGTERM cancel the run; yt-dlp runs in its own process group, which receives SIGTERM and then SIGKILL if still running 5 seconds later, and the command exits only after that group stops. A deadline expiry stops yt-dlp the same way. The 30-second deadline starts shutdown; it does not bound completion. After the 5-second grace period, the command still waits for the operating system to finish terminating and reaping every group member. YouTube's access restrictions and yt-dlp's external runtime requirements still apply.
+An uncached run needs only network access: it reads `https://www.youtube.com/watch?v=<ID>` for the title and YouTube's public API key, asks YouTube's private player endpoint for caption tracks, and downloads the selected track as XML. A consent page is accepted with its `CONSENT` cookie, which is sent only during that run and never stored. A 30-second deadline covers all requests together. SIGINT (Ctrl-C) and SIGTERM cancel the run. YouTube can restrict access to a video or change these undocumented endpoints, which no flag works around.
 
-Cached objects are stored indefinitely at `$XDG_CACHE_HOME/youtube-captions-dl/<ID>.v9.json`, or `~/.cache/youtube-captions-dl/<ID>.v9.json` when XDG is empty/unset. A nonempty XDG path must be absolute. Cache hits skip yt-dlp and HTTP. New entries are staged in the same directory, synced, and atomically replaced; Unix files have mode 0600. Cache read/write failures produce stderr warnings and retrieval continues when possible. Remove a video's cache file to fetch again. Without a usable `.v9.json` entry, text output prints a nonempty `<ID>.v8.txt` transcript left by a Go release; JSON output fetches instead.
+Cached objects are stored indefinitely at `$XDG_CACHE_HOME/youtube-captions-dl/<ID>.v9.json`, or `~/.cache/youtube-captions-dl/<ID>.v9.json` when XDG is empty/unset. A nonempty XDG path must be absolute. Cache hits make no requests. New entries are staged in the same directory, synced, and atomically replaced; Unix files have mode 0600. Cache read/write failures produce stderr warnings and retrieval continues when possible. Remove a video's cache file to fetch again. Without a usable `.v9.json` entry, text output prints a nonempty `<ID>.v8.txt` transcript left by a Go release; JSON output fetches instead.
 
 XML entities and encoded HTML markup are decoded into plain text. Ordinary cues join with spaces. Speaker cues beginning `>>` and bracketed sound cues begin separate lines. Text output prints the title, a `---` line, and text wrapped to 80 display columns, breaking only at spaces. Agent JSON contains `video_id`, `title`, `language`, `generated` (boolean), and `text` (unwrapped cue groups); one newline terminates the object.
 
@@ -57,11 +57,10 @@ XML entities and encoded HTML markup are decoded into plain text. Ordinary cues 
 | :--- | :--- |
 | `AGENT` | `1`, `true`, and `yes` select agent help, `ERR:`/`WARN:` prefixes, and JSON from `caption get`; unset/`0` select human output. |
 | `XDG_CACHE_HOME` | Absolute cache parent; empty/unset uses the resolved home directory's `.cache`. |
-| `PATH` | Lookup path for yt-dlp and any runtimes it invokes. |
 | `COLUMNS` | Shared terminal-width override for human help and dividers. |
-| `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | Standard proxy settings used by the HTTP client and yt-dlp according to each tool's policy. |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | Standard proxy settings used by the HTTP client. |
 
-Exit 0 means success or displayed metadata/help. Exit 2 means incorrect command-line usage. Exit 1 means signal-registration, invalid video, cache-location, dependency, extraction, HTTP, parsing, or output failure. Signal-registration failure stops the command before argument processing or retrieval. Exit 130 means cancellation. Errors are printed once on stderr (`ERR:` in agent mode, `[ERROR]` in human mode); cache warnings use `WARN:` or `[WARN]`. Runtime failures omit usage. A failed output write can occur after a cache entry has been published. Home paths in diagnostics are displayed with `~`.
+Exit 0 means success or displayed metadata/help. Exit 2 means incorrect command-line usage. Exit 1 means signal-registration, invalid video, cache-location, HTTP, parsing, or output failure. Signal-registration failure stops the command before argument processing or retrieval. Exit 130 means cancellation. Errors are printed once on stderr (`ERR:` in agent mode, `[ERROR]` in human mode); cache warnings use `WARN:` or `[WARN]`. Runtime failures omit usage. A failed output write can occur after a cache entry has been published. Home paths in diagnostics are displayed with `~`.
 
 ## Examples
 

@@ -1,4 +1,7 @@
-use youtube_captions_dl::{format_cues, parse_transcript, parse_video_id, select_track};
+use youtube_captions_dl::{
+    api_key, consent_cookie, format_cues, parse_transcript, parse_video_id, select_track,
+    video_title,
+};
 
 #[test]
 fn video_identifiers_accept_supported_urls_and_reject_lookalikes() {
@@ -33,52 +36,76 @@ fn video_identifiers_accept_supported_urls_and_reject_lookalikes() {
 }
 
 #[test]
-fn metadata_selection_preserves_manual_priority_and_provider_order() {
-    let metadata = serde_json::json!({"title":"Talk", "automatic_captions":{"en":[{"ext":"srv1","url":"https://auto.test/sub"}]}, "subtitles":{"fr":[{"ext":"vtt","url":"https://unused.test"},{"ext":"srv1","url":"https://manual.test/sub?fmt=srv1&lang=fr"}],"en":[{"ext":"srv1","url":"https://later.test"}]}});
-    let selected = select_track(&metadata).unwrap();
+fn track_selection_prefers_the_first_manual_track_in_player_order() {
+    let select = |tracks: serde_json::Value| {
+        select_track(&serde_json::json!({
+            "captions": {"playerCaptionsTracklistRenderer": {"captionTracks": tracks}}
+        }))
+    };
+    let selected = select(serde_json::json!([
+        {"baseUrl": "https://captions.test/asr", "languageCode": "en", "kind": "asr"},
+        {"baseUrl": "", "languageCode": "de"},
+        {"baseUrl": "https://captions.test/api?lang=en&fmt=srv3&foo=b%20r", "languageCode": "fr"},
+        {"baseUrl": "https://captions.test/later", "languageCode": "es"},
+    ]))
+    .unwrap();
     assert_eq!(selected.language, "fr");
     assert!(!selected.generated);
     assert_eq!(
         selected.url.as_str(),
-        "https://manual.test/sub?fmt=srv1&lang=fr"
+        "https://captions.test/api?foo=b+r&lang=en"
     );
-    let selected = select_track(&serde_json::json!({"automatic_captions":{"en":[{"ext":"srv1","url":"https://auto.test"}]}})).unwrap();
+    let selected = select(serde_json::json!([
+        {"baseUrl": "https://captions.test/asr?fmt=srv3", "languageCode": "en", "kind": "asr"},
+        {"baseUrl": "https://captions.test/later", "languageCode": "fr", "kind": "asr"},
+    ]))
+    .unwrap();
     assert!(selected.generated);
-    for metadata in [
-        serde_json::json!({}),
-        serde_json::json!({"subtitles":{"en":[{"ext":"srv1","url":"file:///secret"}]}}),
-        serde_json::json!({"subtitles":{"en":[{"ext":"vtt","url":"https://unused.test"}]}}),
+    assert_eq!(selected.language, "en");
+    assert_eq!(selected.url.as_str(), "https://captions.test/asr");
+    for tracks in [
+        serde_json::Value::Null,
+        serde_json::json!([]),
+        serde_json::json!([{"languageCode": "en"}]),
+        serde_json::json!([{"baseUrl": "file:///secret"}]),
     ] {
-        assert!(select_track(&metadata).is_err());
+        assert!(select(tracks).is_err());
     }
+    assert!(select_track(&serde_json::json!({"captions": null})).is_err());
 }
 
 #[test]
-fn automatic_selection_prefers_the_spoken_language_over_translations() {
-    let select = |languages: serde_json::Value| {
-        select_track(&serde_json::json!({ "automatic_captions": languages })).unwrap()
-    };
-    let track = |url: &str| serde_json::json!([{"ext":"srv1","url":url}]);
-    let selected = select(serde_json::json!({
-        "ab": track("https://auto.test/sub?lang=en&tlang=ab"),
-        "en": track("https://auto.test/sub?lang=en"),
-        "en-orig": track("https://auto.test/sub?lang=en&orig=1"),
-    }));
-    assert_eq!(selected.language, "en");
+fn watch_pages_supply_the_title_key_and_consent() {
+    for (page, expected) in [
+        (
+            r#"<meta property="og:title" content="Talk &amp; Demo"><title>Other</title>"#,
+            "Talk & Demo",
+        ),
+        (
+            r#"<META name="a" property='og:title' content='Say "hi"'>"#,
+            r#"Say "hi""#,
+        ),
+        (r#"<meta property="og:title" content="It's on">"#, "It's on"),
+        (
+            "<meta property=\"og:title\" content=\" \"><TITLE>\nMy &#39;Video&#39; - YouTube\n</TITLE>",
+            "My 'Video'",
+        ),
+    ] {
+        assert_eq!(video_title(page).unwrap(), expected);
+    }
+    assert!(video_title("<title> - YouTube</title>").is_err());
     assert_eq!(
-        selected.url.as_str(),
-        "https://auto.test/sub?lang=en&orig=1"
+        api_key(r#"{"INNERTUBE_API_KEY":"AIza_-9"}"#).unwrap(),
+        "AIza_-9"
     );
-    let selected = select(serde_json::json!({
-        "ab": track("https://auto.test/sub?lang=en&tlang=ab"),
-        "en": track("https://auto.test/sub?lang=en"),
-        "fr": track("https://auto.test/sub?lang=fr"),
-    }));
-    assert_eq!(selected.language, "en");
-    let selected = select(serde_json::json!({
-        "ab": track("https://auto.test/sub?lang=en&tlang=ab"),
-    }));
-    assert_eq!(selected.language, "ab");
+    assert!(api_key(r#"{"INNERTUBE_API_KEY":""}"#).is_err());
+    assert_eq!(consent_cookie("<html></html>").unwrap(), None);
+    let form = r#"<form action="https://consent.youtube.com/s">"#;
+    assert_eq!(
+        consent_cookie(&format!(r#"{form}<input name="v" value="cb.1">"#)).unwrap(),
+        Some("CONSENT=YES+cb.1".into())
+    );
+    assert!(consent_cookie(form).is_err());
 }
 
 #[test]

@@ -53,73 +53,56 @@ pub struct CaptionTrack {
     pub url: Url,
     pub language: String,
     pub generated: bool,
-    pub headers: reqwest::header::HeaderMap,
 }
 
-const ORIGINAL: &str = "-orig";
-
-fn is_translation(formats: &serde_json::Value) -> bool {
-    formats
-        .as_array()
+/// Selects the first manual track, or else the first track, from a player response.
+pub fn select_track(player: &serde_json::Value) -> Result<CaptionTrack> {
+    let text = |track: &serde_json::Value, field: &str| {
+        track
+            .get(field)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let mut tracks: Vec<_> = player
+        .pointer("/captions/playerCaptionsTracklistRenderer/captionTracks")
+        .and_then(serde_json::Value::as_array)
+        .filter(|tracks| !tracks.is_empty())
+        .context("captions are not available for this video")?
+        .iter()
+        .filter_map(|track| {
+            let url = Url::parse(&text(track, "baseUrl")).ok()?;
+            matches!(url.scheme(), "http" | "https").then(|| CaptionTrack {
+                url: transcript_url(url),
+                language: text(track, "languageCode"),
+                generated: !text(track, "kind").is_empty(),
+            })
+        })
+        .collect();
+    tracks.sort_by_key(|track| track.generated);
+    tracks
         .into_iter()
-        .flatten()
-        .filter_map(|format| format.get("url").and_then(serde_json::Value::as_str))
-        .filter_map(|url| Url::parse(url).ok())
-        .any(|url| url.query_pairs().any(|(key, _)| key == "tlang"))
+        .next()
+        .context("no usable caption tracks found")
 }
 
-pub fn select_track(metadata: &serde_json::Value) -> Result<CaptionTrack> {
-    for (field, generated) in [("subtitles", false), ("automatic_captions", true)] {
-        if let Some(languages) = metadata.get(field).and_then(serde_json::Value::as_object) {
-            let mut languages: Vec<_> = languages.iter().collect();
-            if generated {
-                // yt-dlp lists machine translations of the spoken language beside
-                // it, and marks the untranslated track with an "-orig" suffix.
-                languages.sort_by_key(|(language, formats)| {
-                    (!language.ends_with(ORIGINAL), is_translation(formats))
-                });
-            }
-            for (language, formats) in languages {
-                for format in formats.as_array().into_iter().flatten() {
-                    if format.get("ext").and_then(serde_json::Value::as_str) != Some("srv1") {
-                        continue;
-                    }
-                    if let Some(url) = format
-                        .get("url")
-                        .and_then(serde_json::Value::as_str)
-                        .and_then(|value| Url::parse(value).ok())
-                        && matches!(url.scheme(), "http" | "https")
-                    {
-                        return Ok(CaptionTrack {
-                            url,
-                            language: if generated {
-                                language.strip_suffix(ORIGINAL).unwrap_or(language).into()
-                            } else {
-                                language.into()
-                            },
-                            generated,
-                            headers: format
-                                .get("http_headers")
-                                .or_else(|| metadata.get("http_headers"))
-                                .map(|headers| -> Result<_> {
-                                    let fields: std::collections::HashMap<String, String> =
-                                        serde_json::from_value(headers.clone())?;
-                                    Ok(reqwest::header::HeaderMap::try_from(&fields)?)
-                                })
-                                .transpose()
-                                .context("decoding caption request headers")?
-                                .unwrap_or_default(),
-                        });
-                    }
-                }
-            }
-        }
+/// Asks for the default transcript format instead of the one the player requested.
+fn transcript_url(mut url: Url) -> Url {
+    let mut parameters: Vec<_> = url
+        .query_pairs()
+        .filter(|(name, _)| name != "fmt")
+        .map(|(name, value)| (name.into_owned(), value.into_owned()))
+        .collect();
+    parameters.sort_by(|(left, _), (right, _)| left.cmp(right));
+    url.set_query(None);
+    if !parameters.is_empty() {
+        url.query_pairs_mut().extend_pairs(parameters);
     }
-    bail!("no usable XML caption track is available")
+    url
 }
 
 /// Decodes character references without interpreting markup.
-fn decode_references(text: &str) -> String {
+pub(crate) fn decode_references(text: &str) -> String {
     scraper::Html::parse_fragment(&text.replace('<', "&lt;"))
         .root_element()
         .text()

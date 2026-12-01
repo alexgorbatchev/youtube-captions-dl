@@ -6,20 +6,19 @@ status: current
 
 # Dependencies and source behavior
 
-The Go implementation on the `go-legacy` branch (MIT, Alex Gorbatchev) manually extracts a private InnerTube key, requests an Android player response, selects a caption track, decodes XML, and caches a formatted transcript. The Rust project preserves URL forms, manual-caption preference, cue grouping, offline caching, and failure visibility with a maintained extractor and native Rust libraries.
+The Go implementation on the `go-legacy` branch (MIT, Alex Gorbatchev) reads the watch page for the title and InnerTube key, requests an Android player response, selects a caption track, decodes XML, and caches a formatted transcript. The Rust project makes the same requests with native Rust libraries and preserves URL forms, manual-caption preference, cue grouping, offline caching, and failure visibility.
 
 | Requirement | Native replacement | Grounding |
 | :--- | :--- | :--- |
-| YouTube metadata and caption discovery | External [yt-dlp](https://github.com/yt-dlp/yt-dlp), through `cli-deps::ProcessRunner` | Installed 2026.08.19 help and [native source](https://github.com/yt-dlp/yt-dlp/blob/2026.08.19/yt_dlp/YoutubeDL.py), including subtitle `http_headers` fallback. No downloaded media, user configuration, plugins, or extractor cache. |
-| HTTP download/deadline | reqwest 0.13.5, Tokio 1, tokio-util 0.7 | Native request/header/status/body and cancellation APIs; local servers exercise the contract. |
+| YouTube requests and deadline | reqwest 0.13.5, serde_json 1, regex 1, Tokio 1, tokio-util 0.7 | The Go client's requests and patterns; local axum servers exercise the contract. |
 | XML/plain text | quick-xml 0.42, scraper 0.29, regex 1 | Native Reader enforces document structure and collects cues, a regular expression strips complete tags, and the HTML parser decodes character references. |
 | Wrapping | textwrap 0.16 | Native Unicode display widths with first-fit wrapping at ASCII spaces. |
-| Cache | dirs 7, tempfile 3, serde/serde_json 1 | XDG/home lookup, atomic private same-directory files; `preserve_order` retains provider JSON order. |
+| Cache | dirs 7, tempfile 3, serde/serde_json 1 | XDG/home lookup, atomic private same-directory files. |
 | CLI | cli-command-kit, Clap via its re-export, anyhow/thiserror | Shared help, skill pointer, path formatting, native typed failures. |
 
-The researched MIT crates `yt-transcript-rs 0.1.8`, `ytsrt 0.1.2`, and `ytt 1.1.0` do not satisfy this tool's selection/title/URL/client contract directly. Inspected sources show language-only re-selection and unordered track maps, first-track-only retrieval, or broad CLI/ChatGPT dependencies. Adopting one would require bypassing its native API or retaining a private endpoint implementation. The maintained yt-dlp extractor is used directly instead, adding an explicit runtime prerequisite.
+The researched MIT crates `yt-transcript-rs 0.1.8`, `ytsrt 0.1.2`, and `ytt 1.1.0` do not satisfy this tool's selection/title/URL/client contract directly. Inspected sources show language-only re-selection and unordered track maps, first-track-only retrieval, or broad CLI/ChatGPT dependencies. yt-dlp would make a separately installed program a prerequisite, which the Go tool never had.
 
-[YouTube's official captions download API](https://developers.google.com/youtube/v3/docs/captions/download) requires authorized editing access and does not provide anonymous public-video transcript retrieval. yt-dlp extraction remains subject to YouTube endpoint, access, and JavaScript challenge changes. Live retrieval is separate from local verification.
+[YouTube's official captions download API](https://developers.google.com/youtube/v3/docs/captions/download) requires authorized editing access and does not provide anonymous public-video transcript retrieval. The undocumented endpoints remain subject to YouTube access restrictions and changes. Live retrieval is separate from local verification.
 
 ## Observable corrections and differences
 
@@ -29,6 +28,6 @@ The researched MIT crates `yt-transcript-rs 0.1.8`, `ytsrt 0.1.2`, and `ytt 1.1.
 - `caption get <VIDEO>` is an additional subject-first command that emits JSON in agent mode. The root `<VIDEO>` form keeps the Go text output.
 - Usage errors print Clap diagnostics, runtime errors use the `ERR:`/`[ERROR]` prefixes, and `--version` prints the raw version.
 - `.v9.json` stores validated cue objects; Go `.v8.txt` entries remain untouched and serve text output when no newer entry exists. Cache lifetime remains indefinite.
-- Video and per-track native request headers are preserved. No login/cookie configuration is inferred from the user's yt-dlp settings, because extraction disables user configuration.
+- The consent token is read from the page that requested it, without fetching that page a second time. A title may contain an apostrophe or the other quote character.
 
-Direct Rust dependencies use MIT, Apache-2.0, or compatible permissive licenses; scraper is ISC. The separately installed yt-dlp release retains its own licensing and runtime requirements. Consult `Cargo.lock` for exact resolved versions and upstream packages for full notices. No upstream extractor source is copied into the project.
+Direct Rust dependencies use MIT, Apache-2.0, or compatible permissive licenses; scraper is ISC. Consult `Cargo.lock` for exact resolved versions and upstream packages for full notices.

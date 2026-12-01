@@ -205,9 +205,6 @@ pub async fn entry(
             if matches!(
                 error.downcast_ref::<FetchError>(),
                 Some(FetchError::Cancelled)
-            ) || matches!(
-                error.downcast_ref::<cli_deps::Error>(),
-                Some(cli_deps::Error::Cancelled)
             ) {
                 130
             } else {
