@@ -1,37 +1,31 @@
-binary := "youtube-captions-dl"
-
 default:
-    just --list
+    @just --list
+
+# Prepare development dependencies
+setup:
+    rustup component add clippy rustfmt llvm-tools-preview
+    command -v cargo-llvm-cov >/dev/null || cargo install --locked cargo-llvm-cov
+    cargo fetch --locked
+
+run *args:
+    cargo run --bin youtube-captions-dl -- {{ args }}
+
+run-ai *args:
+    AGENT=1 cargo run --bin youtube-captions-dl -- {{ args }}
 
 build:
+    cargo build --locked --release --bin youtube-captions-dl
     mkdir -p bin
-    go build -o bin/{{ binary }} .
+    cp target/release/youtube-captions-dl bin/youtube-captions-dl
 
 test:
-    go test ./...
-
-test-race:
-    go test -race ./...
-
-fmt:
-    go fmt ./...
-
-vet:
-    go vet ./...
+    cargo test --locked --all-targets
 
 lint:
-    golangci-lint run ./...
+    rustfmt --check --edition 2024 --config skip_children=true src/lib.rs src/main.rs src/cache.rs src/cli.rs src/transcript.rs src/watch.rs tests/cache.rs tests/captions.rs tests/runtime.rs tests/support/mod.rs tests/startup/mod.rs
+    cargo clippy --locked --all-targets -- -D warnings
 
-verify:
-    go mod tidy -diff
-    go build ./...
-    go vet ./...
-    go test -race ./...
-    golangci-lint run ./...
+coverage:
+    cargo llvm-cov --locked --all-targets --fail-under-lines 90 --fail-under-functions 90
 
-run *args: build
-    ./bin/{{ binary }} {{ args }}
-
-# Download project dependencies for local development
-setup:
-    go mod download
+check: lint test coverage
