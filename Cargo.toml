@@ -1,6 +1,6 @@
 [package]
 name = "youtube-captions-dl"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2024"
 license = "MIT"
 description = "Download and format YouTube captions with an atomic local cache"

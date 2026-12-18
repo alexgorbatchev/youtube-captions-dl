@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 16:47
-last_modified: 2026-11-30 12:00
+last_modified: 2026-12-17 18:16
 status: current
 ---
 
@@ -19,7 +19,7 @@ Independent Rust CLI for title/caption retrieval. The final Go implementation is
 ## Contracts
 
 - Keep the root `youtube-captions-dl <VIDEO>` form and its Go-compatible text bytes (title, `---`, 80-column text) in both modes; only `caption get` emits JSON in agent mode. Wrapping is greedy and breaks only at spaces.
-- Select the first manual caption track in player order, then the first track. Drop `fmt` from its URL so YouTube returns the default `<transcript>` XML.
+- Select the first manual caption track, then the first track, following `audioTracks[defaultAudioTrackIndex]` caption order (`defaultCaptionTrackIndex`, then `captionTrackIndices`) before falling back to player order. Drop `fmt` from its URL so YouTube returns the default `<transcript>` XML.
 - Require no external program: request the watch page, the player endpoint, and the caption track directly with the Go client's headers and payload. Send the `CONSENT` cookie only after a consent page asks for it, and never store it. Bump the Android client version together with a live check.
 - Preserve the single 30-second workflow deadline and typed cancellation. `main` translates SIGINT and SIGTERM into token cancellation. Cache hits must avoid HTTP.
 - Keep strict transcript XML validation. The native Reader enforces one complete document with the expected root and collects each cue's direct character data.

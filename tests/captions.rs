@@ -75,6 +75,55 @@ fn track_selection_prefers_the_first_manual_track_in_player_order() {
 }
 
 #[test]
+fn track_selection_follows_default_audio_track_caption_order() {
+    // Reproduces auto-dubbed videos where captionTracks are sorted alphabetically
+    // (e.g. ar before en) while audioTracks[defaultAudioTrackIndex] puts the
+    // original language track first in captionTrackIndices.
+    let selected = select_track(&serde_json::json!({
+        "captions": {
+            "playerCaptionsTracklistRenderer": {
+                "defaultAudioTrackIndex": 1,
+                "audioTracks": [
+                    {"captionTrackIndices": [0, 1, 2], "audioTrackId": "ar.10"},
+                    {"captionTrackIndices": [2, 0, 1, 2, 99], "audioTrackId": "en-US.4"}
+                ],
+                "captionTracks": [
+                    {"baseUrl": "https://captions.test/ar", "languageCode": "ar", "kind": "asr"},
+                    {"baseUrl": "https://captions.test/de", "languageCode": "de", "kind": "asr"},
+                    {"baseUrl": "https://captions.test/en", "languageCode": "en", "kind": "asr"}
+                ]
+            }
+        }
+    }))
+    .unwrap();
+    assert_eq!(selected.language, "en");
+    assert!(selected.generated);
+    assert_eq!(selected.url.as_str(), "https://captions.test/en");
+
+    // defaultCaptionTrackIndex takes precedence within the default audio track,
+    // while manual tracks still win over auto-generated tracks.
+    let selected = select_track(&serde_json::json!({
+        "captions": {
+            "playerCaptionsTracklistRenderer": {
+                "defaultAudioTrackIndex": 0,
+                "audioTracks": [
+                    {"defaultCaptionTrackIndex": 2, "captionTrackIndices": [1, 0, 2]}
+                ],
+                "captionTracks": [
+                    {"baseUrl": "https://captions.test/ar", "languageCode": "ar"},
+                    {"baseUrl": "https://captions.test/en-asr", "languageCode": "en", "kind": "asr"},
+                    {"baseUrl": "https://captions.test/en-manual", "languageCode": "en"}
+                ]
+            }
+        }
+    }))
+    .unwrap();
+    assert_eq!(selected.language, "en");
+    assert!(!selected.generated);
+    assert_eq!(selected.url.as_str(), "https://captions.test/en-manual");
+}
+
+#[test]
 fn watch_pages_supply_the_title_key_and_consent() {
     for (page, expected) in [
         (

@@ -4,7 +4,7 @@ description: Retrieve a YouTube video's title and plain-text captions with youtu
 author: alexgorbatchev
 metadata:
   created_on: 2026-10-14 16:47
-  last_modified: 2026-12-16 08:10
+  last_modified: 2026-12-17 18:16
   status: current
 ---
 
@@ -28,7 +28,7 @@ existing one, prints `installed: <path>`).
 
 ## Retrieval and caching
 
-The first manual caption track is used, else the first automatic one. Uncached runs read the watch page
+The first manual caption track is used, else the first automatic one, ordered by the default audio track's caption list when YouTube provides it (falling back to player order). Uncached runs read the watch page
 for the title and public API key, ask YouTube's private player endpoint for tracks and download the track
 XML, all within one 30-second deadline. A consent page's `CONSENT` cookie is used for that run only.
 YouTube can restrict a video or change these undocumented endpoints; no flag works around that. Errors

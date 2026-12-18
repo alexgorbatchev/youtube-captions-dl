@@ -16,7 +16,7 @@
 # How it Really Works
 
 - Uncached retrieval reads the watch page, YouTube's private player endpoint, and the selected XML caption track over HTTPS. No other program is needed. YouTube's official captions API only serves videos its caller can edit, so these endpoints are undocumented and can change.
-- Manual captions take precedence over automatic captions, in the order YouTube lists them. There is no language-selection option.
+- Manual captions take precedence over automatic captions, following the default audio track's caption order when present and player order otherwise. There is no language-selection option.
 - A 30-second deadline covers all requests together. YouTube access restrictions can prevent a fetch.
 - Cached cues live indefinitely in `$XDG_CACHE_HOME/youtube-captions-dl/<ID>.v9.json`, falling back to `~/.cache/youtube-captions-dl/`. Remove a video's file to refresh it. Text transcripts cached by Go releases (`<ID>.v8.txt`) are still printed when no newer entry exists; JSON output ignores them. Cache files are atomically replaced and private on Unix.
 - Cache warnings go to stderr and retrieval continues when possible. Text output contains the title, a `---` line, and captions wrapped to 80 display columns, without splitting words. JSON output contains `video_id`, `title`, `language`, `generated`, and unwrapped `text` as one JSON object.
